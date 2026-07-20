@@ -1,6 +1,7 @@
 package com.padusage.monitor;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -17,6 +18,7 @@ import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.widget.GridLayout;
+import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -129,16 +131,6 @@ public class MainActivity extends Activity {
         addPanel(overview, systemInfoPanel, 2, 158);
         content.addView(overview);
 
-        content.addView(sectionLabel("Codex 工作状态"));
-        GridLayout codex = grid(6);
-        addCard(codex, "codexStatus", "Codex 状态", "本机日志", CYAN, false, 108);
-        addCard(codex, "weekly", "本周额度剩余", "7 天用量窗口", LIME, false, 108);
-        addCard(codex, "reset", "额度重置倒计时", "等待配额数据", VIOLET, false, 108);
-        addCard(codex, "runtime", "当前任务运行", "最近活动会话", CYAN, false, 108);
-        addCard(codex, "context", "上下文余量", "当前模型窗口", ORANGE, false, 108);
-        addCard(codex, "tasks", "活动任务", "最近 90 秒有更新", VIOLET, false, 108);
-        content.addView(codex);
-
         scroll.post(() -> scroll.scrollTo(0, 0));
         return scroll;
     }
@@ -157,6 +149,20 @@ public class MainActivity extends Activity {
         identity.addView(eyebrow);
         identity.addView(hostTitle);
         row.addView(identity, new LinearLayout.LayoutParams(0, -2, 1));
+
+        Button codexButton = new Button(this);
+        codexButton.setText("Codex 控制台");
+        codexButton.setTextSize(11);
+        codexButton.setTextColor(CYAN);
+        codexButton.setAllCaps(false);
+        codexButton.setMinHeight(0);
+        codexButton.setMinWidth(0);
+        codexButton.setPadding(dp(12), dp(7), dp(12), dp(7));
+        codexButton.setBackground(roundRect(Color.rgb(18, 23, 33), BORDER, 11));
+        codexButton.setOnClickListener(v -> startActivity(new Intent(this, CodexActivity.class)));
+        LinearLayout.LayoutParams codexParams = new LinearLayout.LayoutParams(-2, -2);
+        codexParams.setMargins(0, 0, dp(8), 0);
+        row.addView(codexButton, codexParams);
 
         connectionStatus = text("● USB 连接中", 12, ORANGE, Typeface.BOLD);
         connectionStatus.setPadding(dp(12), dp(8), dp(12), dp(8));
@@ -239,7 +245,6 @@ public class MainActivity extends Activity {
         JSONObject memory = data.optJSONObject("memory");
         JSONObject gpu = data.optJSONObject("gpu");
         JSONObject network = data.optJSONObject("network");
-        JSONObject codex = data.optJSONObject("codex");
 
         if (cpu != null) {
             update("cpu", round(cpu.optDouble("usage")), "%", cpu.optString("model"), cpu.optDouble("usage"));
@@ -264,21 +269,6 @@ public class MainActivity extends Activity {
             JSONArray addresses = data.optJSONArray("addresses");
             String address = addresses != null && addresses.length() > 0 ? addresses.optString(0, "--") : "--";
             systemInfoPanel.update(data.optString("platform", "Windows"), cpu == null ? 0 : cpu.optInt("cores", 0), address);
-        }
-
-        if (codex != null) {
-            MetricCard status = cards.get("codexStatus");
-            status.setValue(codex.optString("status", "--"), "");
-            status.setSubtitle(codex.optString("plan", "").toUpperCase(Locale.ROOT) + " 计划 · 本机日志");
-            double weekly = codex.optDouble("weeklyRemaining", -1);
-            double context = codex.optDouble("contextRemaining", -1);
-            update("weekly", weekly >= 0 ? round(weekly) : "--", "%", "7 天用量窗口", weekly);
-            update("context", context >= 0 ? round(context) : "--", "%", "当前模型窗口", context);
-            update("tasks", String.valueOf(codex.optInt("activeTasks", 0)), " 个", "最近 90 秒有更新", 0);
-            long started = codex.optLong("sessionStartedAt", 0);
-            update("runtime", started > 0 ? formatDuration(System.currentTimeMillis() - started) : "--", "", "最近活动会话", 0);
-            long resetAt = codex.optLong("resetAt", 0);
-            update("reset", resetAt > 0 ? formatDuration(resetAt - System.currentTimeMillis()) : "--", "", resetAt > 0 ? new SimpleDateFormat("MM/dd HH:mm", Locale.getDefault()).format(new Date(resetAt)) + " 重置" : "等待配额数据", 0);
         }
 
         JSONArray disks = data.optJSONArray("disks");

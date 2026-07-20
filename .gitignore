@@ -7,3 +7,4 @@ android-app/build/*
 *.jks
 *.keystore
 spacedesk-viewer-*.apk
+.codex-schema/

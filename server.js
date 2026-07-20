@@ -3,9 +3,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 const { execFile } = require("node:child_process");
+const { CodexBridge } = require("./codex-bridge");
 
 const PORT = Number(process.env.PADUSAGE_PORT || 8787);
 const HOST = process.env.PADUSAGE_HOST || "127.0.0.1";
+const codexBridge = new CodexBridge({ cwd: __dirname });
 
 const state = {
   gpu: null,
@@ -41,6 +43,25 @@ function sendJson(response, statusCode, value) {
     "Cache-Control": "no-store",
   });
   response.end(JSON.stringify(value));
+}
+
+function readJsonBody(request, maximumBytes = 64 * 1024) {
+  return new Promise((resolve, reject) => {
+    let body = "";
+    request.setEncoding("utf8");
+    request.on("data", (chunk) => {
+      body += chunk;
+      if (body.length > maximumBytes) {
+        reject(new Error("Request body is too large"));
+        request.destroy();
+      }
+    });
+    request.on("end", () => {
+      try { resolve(JSON.parse(body || "{}")); }
+      catch { reject(new Error("Invalid JSON body")); }
+    });
+    request.on("error", reject);
+  });
 }
 
 function cpuTimes() {
@@ -290,7 +311,7 @@ function metrics() {
   };
 }
 
-const server = http.createServer((request, response) => {
+const server = http.createServer(async (request, response) => {
   if (request.url === "/api/metrics") {
     response.writeHead(200, {
       "Content-Type": "application/json; charset=utf-8",
@@ -298,6 +319,30 @@ const server = http.createServer((request, response) => {
       "Access-Control-Allow-Origin": "*",
     });
     response.end(JSON.stringify(metrics()));
+    return;
+  }
+
+  if (request.url === "/api/codex/control/state" && request.method === "GET") {
+    sendJson(response, 200, codexBridge.getState());
+    return;
+  }
+
+  const controlRoutes = {
+    "/api/codex/control/thread": (body) => codexBridge.selectThread(String(body.threadId || "")),
+    "/api/codex/control/new": () => codexBridge.newThread(),
+    "/api/codex/control/model": (body) => codexBridge.setModel(String(body.model || "")),
+    "/api/codex/control/prompt": (body) => codexBridge.sendPrompt(String(body.text || "")),
+    "/api/codex/control/approval": (body) => codexBridge.answerApproval(String(body.requestId || ""), String(body.decision || "decline")),
+    "/api/codex/control/interrupt": () => codexBridge.interrupt(),
+    "/api/codex/control/refresh": async () => { await codexBridge.refresh(); return codexBridge.getState(); },
+  };
+  if (request.method === "POST" && controlRoutes[request.url]) {
+    try {
+      const body = await readJsonBody(request);
+      sendJson(response, 200, await controlRoutes[request.url](body));
+    } catch (error) {
+      sendJson(response, 400, { error: error.message || "Codex control request failed" });
+    }
     return;
   }
   sendJson(response, 404, { error: "Not found" });
@@ -308,6 +353,7 @@ updateGpu();
 updateNetwork();
 updateDisks();
 updateCodex();
+codexBridge.start();
 setInterval(updateCpu, 1000).unref();
 setInterval(updateGpu, 2000).unref();
 setInterval(updateNetwork, 1500).unref();
@@ -317,4 +363,9 @@ setInterval(updateCodex, 1500).unref();
 server.listen(PORT, HOST, () => {
   console.log(`PadUsage service: http://localhost:${PORT}`);
   console.log("Connect the Android app with: adb reverse tcp:8787 tcp:8787");
+});
+
+process.on("SIGINT", () => {
+  codexBridge.stop();
+  server.close(() => process.exit(0));
 });

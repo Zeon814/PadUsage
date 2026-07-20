@@ -4,10 +4,14 @@
 
 ![PadUsage 真机界面](docs/screenshot.png)
 
+![PadUsage Codex 控制台](docs/codex-console.png)
+
 ## 功能
 
 - CPU、内存、NVIDIA GPU、网络、磁盘与电脑运行时间
-- Codex 工作状态、额度重置倒计时、上下文余量与活动任务
+- 独立 Codex 控制台：查看和切换对话、切换模型、发送消息、停止任务
+- 平板审批中心：允许一次、本次会话允许或拒绝命令、文件修改与权限请求
+- Codex 额度与上下文余量
 - 原生 Android 界面，横屏全屏显示
 - USB 插入后自动建立连接并打开应用
 
@@ -18,6 +22,7 @@
 - Windows 10 或 Windows 11
 - [Node.js 18+](https://nodejs.org/)
 - 可传输数据的 USB 线
+- 使用 Codex 控制台时，需要已安装并登录 [Codex CLI](https://developers.openai.com/codex/cli/)
 
 平板：
 
@@ -76,7 +81,9 @@ NVIDIA GPU 指标依赖显卡驱动附带的 `nvidia-smi`。没有 NVIDIA 显卡
 ## 数据与安全
 
 - 所有监控数据都在电脑本机采集，不上传到云端。
-- Codex 状态读取当前 Windows 用户的 `.codex/sessions` 本地日志；没有相关日志时显示“未检测到”。
+- Codex 控制台通过电脑上已登录的 Codex CLI 与实验性 `codex app-server` 通信，不需要在 APK 内保存 API Key。
+- 只有从 PadUsage 控制台发起的 Codex 回合，其审批请求才会出现在平板审批中心；Codex 桌面应用中已经运行的独立回合仍由桌面应用审批。
+- `codex app-server` 仍是实验性接口，升级 Codex CLI 后如果协议变化，需要同步更新 PadUsage。
 - 服务默认仅绑定环回地址；ADB reverse 让 USB 连接的平板以 `127.0.0.1` 访问它。
 
 ## 项目结构
@@ -84,6 +91,7 @@ NVIDIA GPU 指标依赖显卡驱动附带的 `nvidia-smi`。没有 NVIDIA 显卡
 ```text
 android-app/              原生 Android 源码与预编译 APK
 server.js                 Windows 本地监控服务
+codex-bridge.js           Codex app-server 本地桥接器
 install-usb.ps1           首次安装和连接
 usb-watcher.ps1           日常 USB 自动连接
 setup-adb.ps1             自动准备 ADB
