@@ -120,25 +120,25 @@ public class MainActivity extends Activity {
         addCard(hardware, "temp", "GPU 核心温度", "显卡传感器", ORANGE);
         addCard(hardware, "down", "下载速度", "USB 网络", CYAN);
         addCard(hardware, "up", "上传速度", "USB 网络", VIOLET);
-        addCard(hardware, "uptime", "电脑运行时间", "本次 Windows 启动", LIME);
-        addCard(hardware, "clock", "当前时间", "本地时间", VIOLET);
+        addCard(hardware, "uptime", "电脑运行时间", "本次 Windows 启动", LIME, false);
+        addCard(hardware, "clock", "当前时间", "本地时间", VIOLET, false);
         content.addView(hardware);
 
         content.addView(sectionLabel("Codex 工作状态"));
         GridLayout codex = grid(3);
-        addCard(codex, "codexStatus", "Codex 状态", "本机日志", CYAN);
+        addCard(codex, "codexStatus", "Codex 状态", "本机日志", CYAN, false);
         addCard(codex, "weekly", "本周额度剩余", "7 天用量窗口", LIME);
-        addCard(codex, "reset", "额度重置倒计时", "等待配额数据", VIOLET);
-        addCard(codex, "runtime", "当前任务运行", "最近活动会话", CYAN);
+        addCard(codex, "reset", "额度重置倒计时", "等待配额数据", VIOLET, false);
+        addCard(codex, "runtime", "当前任务运行", "最近活动会话", CYAN, false);
         addCard(codex, "context", "上下文余量", "当前模型窗口", ORANGE);
-        addCard(codex, "tasks", "活动任务", "最近 90 秒有更新", VIOLET);
+        addCard(codex, "tasks", "活动任务", "最近 90 秒有更新", VIOLET, false);
         content.addView(codex);
 
         content.addView(sectionLabel("磁盘空间"));
         GridLayout disks = grid(3);
-        addCard(disks, "disk0", "磁盘", "等待数据", CYAN);
-        addCard(disks, "disk1", "磁盘", "等待数据", VIOLET);
-        addCard(disks, "disk2", "磁盘", "等待数据", LIME);
+        addCard(disks, "disk0", "磁盘", "等待数据", CYAN, false);
+        addCard(disks, "disk1", "磁盘", "等待数据", VIOLET, false);
+        addCard(disks, "disk2", "磁盘", "等待数据", LIME, false);
         content.addView(disks);
 
         content.addView(sectionLabel("电脑 PowerShell"));
@@ -178,7 +178,11 @@ public class MainActivity extends Activity {
     }
 
     private void addCard(GridLayout grid, String id, String label, String subtitle, int accent) {
-        MetricCard card = new MetricCard(label, subtitle, accent);
+        addCard(grid, id, label, subtitle, accent, true);
+    }
+
+    private void addCard(GridLayout grid, String id, String label, String subtitle, int accent, boolean showChart) {
+        MetricCard card = new MetricCard(label, subtitle, accent, showChart);
         GridLayout.LayoutParams params = new GridLayout.LayoutParams();
         params.width = 0;
         params.height = dp(142);
@@ -473,7 +477,7 @@ public class MainActivity extends Activity {
         private final TextView valueView;
         private final SparklineView sparkline;
 
-        MetricCard(String label, String subtitle, int accent) {
+        MetricCard(String label, String subtitle, int accent, boolean showChart) {
             super(MainActivity.this);
             setOrientation(VERTICAL);
             setPadding(dp(12), dp(10), dp(12), dp(9));
@@ -482,19 +486,21 @@ public class MainActivity extends Activity {
             subtitleView = text(subtitle, 9, MUTED, Typeface.NORMAL);
             subtitleView.setSingleLine(true);
             valueView = text("--", 30, accent, Typeface.BOLD);
-            sparkline = new SparklineView(accent);
+            sparkline = showChart ? new SparklineView(accent) : null;
             addView(labelView);
             addView(subtitleView);
             LinearLayout.LayoutParams valueParams = new LinearLayout.LayoutParams(-1, -2);
             valueParams.topMargin = dp(8);
             addView(valueView, valueParams);
-            addView(sparkline, new LinearLayout.LayoutParams(-1, 0, 1));
+            if (sparkline != null) {
+                addView(sparkline, new LinearLayout.LayoutParams(-1, 0, 1));
+            }
         }
 
         void setLabel(String label) { labelView.setText(label); }
         void setSubtitle(String subtitle) { subtitleView.setText(subtitle); }
         void setValue(String value, String unit) { valueView.setText(value + unit); }
-        void push(float value) { sparkline.push(value); }
+        void push(float value) { if (sparkline != null) sparkline.push(value); }
     }
 
     private class SparklineView extends View {
