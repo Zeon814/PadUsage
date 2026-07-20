@@ -104,10 +104,11 @@ public class MainActivity extends Activity {
         scroll.setFillViewport(true);
         scroll.setBackgroundColor(BG);
         scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        scroll.setSaveEnabled(false);
 
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(14), dp(12), dp(14), dp(18));
+        content.setPadding(dp(10), dp(8), dp(10), dp(14));
         scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
 
         content.addView(buildHeader());
@@ -120,29 +121,30 @@ public class MainActivity extends Activity {
         addCard(hardware, "temp", "GPU 核心温度", "显卡传感器", ORANGE);
         addCard(hardware, "down", "下载速度", "USB 网络", CYAN);
         addCard(hardware, "up", "上传速度", "USB 网络", VIOLET);
-        addCard(hardware, "uptime", "电脑运行时间", "本次 Windows 启动", LIME, false);
-        addCard(hardware, "clock", "当前时间", "本地时间", VIOLET, false);
+        addCard(hardware, "uptime", "电脑运行时间", "本次 Windows 启动", LIME, false, 126);
+        addCard(hardware, "clock", "当前时间", "本地时间", VIOLET, false, 126);
         content.addView(hardware);
 
         content.addView(sectionLabel("Codex 工作状态"));
-        GridLayout codex = grid(3);
-        addCard(codex, "codexStatus", "Codex 状态", "本机日志", CYAN, false);
-        addCard(codex, "weekly", "本周额度剩余", "7 天用量窗口", LIME);
-        addCard(codex, "reset", "额度重置倒计时", "等待配额数据", VIOLET, false);
-        addCard(codex, "runtime", "当前任务运行", "最近活动会话", CYAN, false);
-        addCard(codex, "context", "上下文余量", "当前模型窗口", ORANGE);
-        addCard(codex, "tasks", "活动任务", "最近 90 秒有更新", VIOLET, false);
+        GridLayout codex = grid(6);
+        addCard(codex, "codexStatus", "Codex 状态", "本机日志", CYAN, false, 108);
+        addCard(codex, "weekly", "本周额度剩余", "7 天用量窗口", LIME, false, 108);
+        addCard(codex, "reset", "额度重置倒计时", "等待配额数据", VIOLET, false, 108);
+        addCard(codex, "runtime", "当前任务运行", "最近活动会话", CYAN, false, 108);
+        addCard(codex, "context", "上下文余量", "当前模型窗口", ORANGE, false, 108);
+        addCard(codex, "tasks", "活动任务", "最近 90 秒有更新", VIOLET, false, 108);
         content.addView(codex);
 
         content.addView(sectionLabel("磁盘空间"));
         GridLayout disks = grid(3);
-        addCard(disks, "disk0", "磁盘", "等待数据", CYAN, false);
-        addCard(disks, "disk1", "磁盘", "等待数据", VIOLET, false);
-        addCard(disks, "disk2", "磁盘", "等待数据", LIME, false);
+        addCard(disks, "disk0", "磁盘", "等待数据", CYAN, false, 96);
+        addCard(disks, "disk1", "磁盘", "等待数据", VIOLET, false, 96);
+        addCard(disks, "disk2", "磁盘", "等待数据", LIME, false, 96);
         content.addView(disks);
 
         content.addView(sectionLabel("电脑 PowerShell"));
         content.addView(buildTerminal());
+        scroll.post(() -> scroll.scrollTo(0, 0));
         return scroll;
     }
 
@@ -178,14 +180,18 @@ public class MainActivity extends Activity {
     }
 
     private void addCard(GridLayout grid, String id, String label, String subtitle, int accent) {
-        addCard(grid, id, label, subtitle, accent, true);
+        addCard(grid, id, label, subtitle, accent, true, 126);
     }
 
     private void addCard(GridLayout grid, String id, String label, String subtitle, int accent, boolean showChart) {
-        MetricCard card = new MetricCard(label, subtitle, accent, showChart);
+        addCard(grid, id, label, subtitle, accent, showChart, 126);
+    }
+
+    private void addCard(GridLayout grid, String id, String label, String subtitle, int accent, boolean showChart, int heightDp) {
+        MetricCard card = new MetricCard(label, subtitle, accent, showChart, heightDp < 120);
         GridLayout.LayoutParams params = new GridLayout.LayoutParams();
         params.width = 0;
-        params.height = dp(142);
+        params.height = dp(heightDp);
         params.columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1, 1f);
         params.setMargins(dp(4), dp(4), dp(4), dp(4));
         grid.addView(card, params);
@@ -477,7 +483,7 @@ public class MainActivity extends Activity {
         private final TextView valueView;
         private final SparklineView sparkline;
 
-        MetricCard(String label, String subtitle, int accent, boolean showChart) {
+        MetricCard(String label, String subtitle, int accent, boolean showChart, boolean compact) {
             super(MainActivity.this);
             setOrientation(VERTICAL);
             setPadding(dp(12), dp(10), dp(12), dp(9));
@@ -485,7 +491,7 @@ public class MainActivity extends Activity {
             labelView = text(label, 12, TEXT, Typeface.BOLD);
             subtitleView = text(subtitle, 9, MUTED, Typeface.NORMAL);
             subtitleView.setSingleLine(true);
-            valueView = text("--", 30, accent, Typeface.BOLD);
+            valueView = text("--", compact ? 24 : 30, accent, Typeface.BOLD);
             sparkline = showChart ? new SparklineView(accent) : null;
             addView(labelView);
             addView(subtitleView);
