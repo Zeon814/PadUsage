@@ -1,0 +1,9 @@
+.android-sdk/
+.android-sdk-extract/
+.android-commandlinetools.zip
+.gradle/
+android-app/build/*
+!android-app/build/PadUsage.apk
+*.jks
+*.keystore
+spacedesk-viewer-*.apk
