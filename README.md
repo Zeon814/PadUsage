@@ -8,7 +8,6 @@
 
 - CPU、内存、NVIDIA GPU、网络、磁盘与电脑运行时间
 - Codex 工作状态、额度重置倒计时、上下文余量与活动任务
-- 平板内置 PowerShell 终端
 - 原生 Android 界面，横屏全屏显示
 - USB 插入后自动建立连接并打开应用
 
@@ -56,7 +55,7 @@ NVIDIA GPU 指标依赖显卡驱动附带的 `nvidia-smi`。没有 NVIDIA 显卡
 .\usb-watcher.ps1
 ```
 
-保持窗口运行。插入已授权的平板后，脚本会自动建立 USB 隧道并打开 PadUsage。电脑端只监听 `127.0.0.1:8787`，不会把终端暴露到局域网。
+保持窗口运行。插入已授权的平板后，脚本会自动建立 USB 隧道并打开 PadUsage。电脑端只监听 `127.0.0.1:8787`，不会向局域网开放监控接口。
 
 也可以仅启动电脑服务：
 
@@ -78,14 +77,13 @@ NVIDIA GPU 指标依赖显卡驱动附带的 `nvidia-smi`。没有 NVIDIA 显卡
 
 - 所有监控数据都在电脑本机采集，不上传到云端。
 - Codex 状态读取当前 Windows 用户的 `.codex/sessions` 本地日志；没有相关日志时显示“未检测到”。
-- PowerShell 终端拥有启动电脑服务的 Windows 用户权限。只应将平板授权给可信电脑，并妥善保管已授权设备。
 - 服务默认仅绑定环回地址；ADB reverse 让 USB 连接的平板以 `127.0.0.1` 访问它。
 
 ## 项目结构
 
 ```text
 android-app/              原生 Android 源码与预编译 APK
-server.js                 Windows 监控与终端服务
+server.js                 Windows 本地监控服务
 install-usb.ps1           首次安装和连接
 usb-watcher.ps1           日常 USB 自动连接
 setup-adb.ps1             自动准备 ADB

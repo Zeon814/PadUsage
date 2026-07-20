@@ -6,7 +6,6 @@ const { execFile } = require("node:child_process");
 
 const PORT = Number(process.env.PADUSAGE_PORT || 8787);
 const HOST = process.env.PADUSAGE_HOST || "127.0.0.1";
-let terminalCwd = __dirname;
 
 const state = {
   gpu: null,
@@ -34,46 +33,6 @@ function run(command, args, timeout = 4000) {
       resolve(stdout.trim());
     });
   });
-}
-
-function runTerminal(command) {
-  return new Promise((resolve) => {
-    const marker = `__PADUSAGE_CWD_${Date.now()}__`;
-    const escapedCwd = terminalCwd.replaceAll("'", "''");
-    const script = [
-      "$ProgressPreference = 'SilentlyContinue'",
-      `Set-Location -LiteralPath '${escapedCwd}'`,
-      command,
-      `Write-Output '${marker}'`,
-      "(Get-Location).Path",
-    ].join("\n");
-
-    execFile(
-      "powershell.exe",
-      ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
-      { timeout: 30_000, windowsHide: true, encoding: "utf8", maxBuffer: 1024 * 1024 },
-      (error, stdout = "", stderr = "") => {
-        const markerIndex = stdout.lastIndexOf(marker);
-        let output = stdout;
-        if (markerIndex >= 0) {
-          const cwdLine = stdout.slice(markerIndex + marker.length).trim().split(/\r?\n/)[0];
-          if (cwdLine && path.isAbsolute(cwdLine)) terminalCwd = cwdLine;
-          output = stdout.slice(0, markerIndex).trimEnd();
-        }
-        resolve({
-          cwd: terminalCwd,
-          output,
-          error: stderr.trim() || (error ? error.message : ""),
-          timedOut: Boolean(error?.killed),
-        });
-      }
-    );
-  });
-}
-
-function isLoopback(request) {
-  const address = request.socket.remoteAddress || "";
-  return address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
 }
 
 function sendJson(response, statusCode, value) {
@@ -332,37 +291,6 @@ function metrics() {
 }
 
 const server = http.createServer((request, response) => {
-  if (request.url === "/api/terminal/status") {
-    sendJson(response, 200, { enabled: isLoopback(request), cwd: isLoopback(request) ? terminalCwd : null });
-    return;
-  }
-  if (request.url === "/api/terminal" && request.method === "POST") {
-    if (!isLoopback(request)) {
-      sendJson(response, 403, { error: "终端仅允许从电脑本机的 localhost 使用。" });
-      return;
-    }
-
-    let body = "";
-    request.setEncoding("utf8");
-    request.on("data", (chunk) => {
-      body += chunk;
-      if (body.length > 16_384) request.destroy();
-    });
-    request.on("end", async () => {
-      try {
-        const payload = JSON.parse(body || "{}");
-        const command = String(payload.command || "").trim();
-        if (!command) {
-          sendJson(response, 400, { error: "命令不能为空。" });
-          return;
-        }
-        sendJson(response, 200, await runTerminal(command));
-      } catch (error) {
-        sendJson(response, 400, { error: error.message || "无法执行命令。" });
-      }
-    });
-    return;
-  }
   if (request.url === "/api/metrics") {
     response.writeHead(200, {
       "Content-Type": "application/json; charset=utf-8",

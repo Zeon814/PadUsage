@@ -1,6 +1,7 @@
 package com.padusage.monitor;
 
 import android.app.Activity;
+import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -15,11 +16,9 @@ import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
-import android.view.inputmethod.EditorInfo;
-import android.widget.Button;
-import android.widget.EditText;
 import android.widget.GridLayout;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -29,7 +28,6 @@ import org.json.JSONObject;
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -62,10 +60,9 @@ public class MainActivity extends Activity {
     private final Map<String, MetricCard> cards = new HashMap<>();
     private TextView hostTitle;
     private TextView connectionStatus;
-    private TextView terminalOutput;
-    private TextView terminalCwd;
-    private EditText terminalInput;
-    private Button terminalRun;
+    private NetworkPanel networkPanel;
+    private DiskPanel diskPanel;
+    private SystemInfoPanel systemInfoPanel;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -119,11 +116,18 @@ public class MainActivity extends Activity {
         addCard(hardware, "memory", "内存使用率", "物理内存", VIOLET);
         addCard(hardware, "gpu", "GPU 使用率", "NVIDIA GPU", CYAN);
         addCard(hardware, "temp", "GPU 核心温度", "显卡传感器", ORANGE);
-        addCard(hardware, "down", "下载速度", "USB 网络", CYAN);
-        addCard(hardware, "up", "上传速度", "USB 网络", VIOLET);
-        addCard(hardware, "uptime", "电脑运行时间", "本次 Windows 启动", LIME, false, 126);
-        addCard(hardware, "clock", "当前时间", "本地时间", VIOLET, false, 126);
         content.addView(hardware);
+
+        GridLayout overview = grid(4);
+        networkPanel = new NetworkPanel();
+        addPanel(overview, networkPanel, 2, 138);
+        addCard(overview, "uptime", "运行时间", "本次 Windows 启动", LIME, false, 138);
+        addCard(overview, "clock", "当前时间", "本地时间", VIOLET, false, 138);
+        diskPanel = new DiskPanel();
+        addPanel(overview, diskPanel, 2, 158);
+        systemInfoPanel = new SystemInfoPanel();
+        addPanel(overview, systemInfoPanel, 2, 158);
+        content.addView(overview);
 
         content.addView(sectionLabel("Codex 工作状态"));
         GridLayout codex = grid(6);
@@ -135,15 +139,6 @@ public class MainActivity extends Activity {
         addCard(codex, "tasks", "活动任务", "最近 90 秒有更新", VIOLET, false, 108);
         content.addView(codex);
 
-        content.addView(sectionLabel("磁盘空间"));
-        GridLayout disks = grid(3);
-        addCard(disks, "disk0", "磁盘", "等待数据", CYAN, false, 96);
-        addCard(disks, "disk1", "磁盘", "等待数据", VIOLET, false, 96);
-        addCard(disks, "disk2", "磁盘", "等待数据", LIME, false, 96);
-        content.addView(disks);
-
-        content.addView(sectionLabel("电脑 PowerShell"));
-        content.addView(buildTerminal());
         scroll.post(() -> scroll.scrollTo(0, 0));
         return scroll;
     }
@@ -198,71 +193,20 @@ public class MainActivity extends Activity {
         cards.put(id, card);
     }
 
+    private void addPanel(GridLayout grid, View panel, int columnSpan, int heightDp) {
+        GridLayout.LayoutParams params = new GridLayout.LayoutParams();
+        params.width = 0;
+        params.height = dp(heightDp);
+        params.columnSpec = GridLayout.spec(GridLayout.UNDEFINED, columnSpan, (float) columnSpan);
+        params.setMargins(dp(4), dp(4), dp(4), dp(4));
+        grid.addView(panel, params);
+    }
+
     private TextView sectionLabel(String value) {
         TextView label = text(value, 11, MUTED, Typeface.BOLD);
         label.setLetterSpacing(.08f);
         label.setPadding(dp(5), dp(12), 0, dp(3));
         return label;
-    }
-
-    private View buildTerminal() {
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(12), dp(10), dp(12), dp(12));
-        panel.setBackground(roundRect(Color.rgb(11, 14, 22), BORDER, 14));
-
-        LinearLayout toolbar = new LinearLayout(this);
-        toolbar.setOrientation(LinearLayout.HORIZONTAL);
-        toolbar.setGravity(Gravity.CENTER_VERTICAL);
-        terminalCwd = text("正在连接电脑…", 11, MUTED, Typeface.MONOSPACE.getStyle());
-        terminalCwd.setTypeface(Typeface.MONOSPACE);
-        toolbar.addView(terminalCwd, new LinearLayout.LayoutParams(0, -2, 1));
-        Button clear = button("清屏", MUTED);
-        clear.setOnClickListener(v -> terminalOutput.setText(""));
-        toolbar.addView(clear);
-        panel.addView(toolbar);
-
-        ScrollView outputScroll = new ScrollView(this);
-        terminalOutput = text("等待 USB 隧道…", 12, Color.rgb(220, 227, 241), Typeface.MONOSPACE.getStyle());
-        terminalOutput.setTypeface(Typeface.MONOSPACE);
-        terminalOutput.setTextIsSelectable(true);
-        terminalOutput.setPadding(dp(4), dp(10), dp(4), dp(10));
-        outputScroll.addView(terminalOutput, new ScrollView.LayoutParams(-1, -2));
-        panel.addView(outputScroll, new LinearLayout.LayoutParams(-1, dp(210)));
-
-        LinearLayout inputRow = new LinearLayout(this);
-        inputRow.setOrientation(LinearLayout.HORIZONTAL);
-        inputRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView prompt = text("PS>", 13, LIME, Typeface.BOLD);
-        inputRow.addView(prompt);
-        terminalInput = new EditText(this);
-        terminalInput.setSingleLine(true);
-        terminalInput.setTextColor(TEXT);
-        terminalInput.setHintTextColor(MUTED);
-        terminalInput.setHint("输入 PowerShell 命令");
-        terminalInput.setTextSize(13);
-        terminalInput.setTypeface(Typeface.MONOSPACE);
-        terminalInput.setImeOptions(EditorInfo.IME_ACTION_SEND);
-        terminalInput.setPadding(dp(10), dp(8), dp(10), dp(8));
-        terminalInput.setBackground(roundRect(Color.rgb(17, 21, 31), CYAN, 10));
-        inputRow.addView(terminalInput, new LinearLayout.LayoutParams(0, dp(44), 1));
-        terminalRun = button("运行", CYAN);
-        terminalRun.setTextColor(Color.rgb(7, 16, 23));
-        terminalRun.setBackground(roundRect(CYAN, CYAN, 10));
-        terminalRun.setOnClickListener(v -> executeTerminal());
-        terminalInput.setOnEditorActionListener((v, actionId, event) -> {
-            if (actionId == EditorInfo.IME_ACTION_SEND) { executeTerminal(); return true; }
-            return false;
-        });
-        LinearLayout.LayoutParams runParams = new LinearLayout.LayoutParams(-2, dp(44));
-        runParams.setMargins(dp(8), 0, 0, 0);
-        inputRow.addView(terminalRun, runParams);
-        panel.addView(inputRow);
-
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-        params.setMargins(dp(4), dp(4), dp(4), dp(8));
-        panel.setLayoutParams(params);
-        return panel;
     }
 
     private void updateClock() {
@@ -310,10 +254,17 @@ public class MainActivity extends Activity {
         if (network != null) {
             double down = network.optDouble("downloadBps");
             double up = network.optDouble("uploadBps");
-            update("down", formatRate(down), "", "↓ 实时下载", down);
-            update("up", formatRate(up), "", "↑ 实时上传", up);
+            JSONArray adapters = network.optJSONArray("adapters");
+            String adapter = adapters != null && adapters.length() > 0 ? adapters.optString(0, "网络") : "网络";
+            networkPanel.update(adapter, down, up);
         }
         update("uptime", formatDuration(data.optDouble("uptimeSeconds") * 1000), "", "本次 Windows 启动", 0);
+
+        if (systemInfoPanel != null) {
+            JSONArray addresses = data.optJSONArray("addresses");
+            String address = addresses != null && addresses.length() > 0 ? addresses.optString(0, "--") : "--";
+            systemInfoPanel.update(data.optString("platform", "Windows"), cpu == null ? 0 : cpu.optInt("cores", 0), address);
+        }
 
         if (codex != null) {
             MetricCard status = cards.get("codexStatus");
@@ -331,18 +282,7 @@ public class MainActivity extends Activity {
         }
 
         JSONArray disks = data.optJSONArray("disks");
-        if (disks != null) {
-            for (int i = 0; i < Math.min(3, disks.length()); i++) {
-                JSONObject disk = disks.optJSONObject(i);
-                if (disk == null) continue;
-                String id = "disk" + i;
-                MetricCard card = cards.get(id);
-                card.setLabel(disk.optString("name", "磁盘") + " · " + disk.optString("label", "Local Disk"));
-                card.setValue(round(disk.optDouble("usedPercent")), "%");
-                card.setSubtitle(formatGb(disk.optDouble("free")) + " 可用");
-                card.push((float) disk.optDouble("usedPercent"));
-            }
-        }
+        if (disks != null && diskPanel != null) diskPanel.update(disks);
     }
 
     private void update(String id, String value, String unit, String subtitle, double chartValue) {
@@ -353,57 +293,11 @@ public class MainActivity extends Activity {
         card.push((float) chartValue);
     }
 
-    private void executeTerminal() {
-        String command = terminalInput.getText().toString().trim();
-        if (command.isEmpty() || !terminalRun.isEnabled()) return;
-        terminalInput.setText("");
-        terminalRun.setEnabled(false);
-        appendTerminal("\nPS " + terminalCwd.getText() + "> " + command, CYAN);
-        scheduler.execute(() -> {
-            try {
-                JSONObject payload = new JSONObject().put("command", command);
-                JSONObject result = postJson(BASE_URL + "/api/terminal", payload);
-                mainHandler.post(() -> {
-                    String output = result.optString("output", "");
-                    String error = result.optString("error", "");
-                    if (!output.isEmpty()) appendTerminal("\n" + output, TEXT);
-                    if (!error.isEmpty()) appendTerminal("\n" + error, RED);
-                    terminalCwd.setText(result.optString("cwd", terminalCwd.getText().toString()));
-                    terminalRun.setEnabled(true);
-                });
-            } catch (Exception error) {
-                mainHandler.post(() -> {
-                    appendTerminal("\n终端连接失败：请检查 USB 调试和 adb reverse。", RED);
-                    terminalRun.setEnabled(true);
-                });
-            }
-        });
-    }
-
-    private void appendTerminal(String text, int color) {
-        terminalOutput.append(text);
-        terminalOutput.setTextColor(color == RED ? RED : Color.rgb(220, 227, 241));
-    }
-
     private JSONObject getJson(String target) throws Exception {
         HttpURLConnection connection = (HttpURLConnection) new URL(target).openConnection();
         connection.setConnectTimeout(1200);
         connection.setReadTimeout(1500);
         connection.setUseCaches(false);
-        try { return new JSONObject(read(connection)); }
-        finally { connection.disconnect(); }
-    }
-
-    private JSONObject postJson(String target, JSONObject payload) throws Exception {
-        HttpURLConnection connection = (HttpURLConnection) new URL(target).openConnection();
-        connection.setConnectTimeout(2000);
-        connection.setReadTimeout(32000);
-        connection.setRequestMethod("POST");
-        connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-        connection.setDoOutput(true);
-        try (OutputStream output = connection.getOutputStream()) {
-            output.write(payload.toString().getBytes(StandardCharsets.UTF_8));
-        }
         try { return new JSONObject(read(connection)); }
         finally { connection.disconnect(); }
     }
@@ -426,19 +320,6 @@ public class MainActivity extends Activity {
         view.setTextColor(color);
         view.setTypeface(Typeface.DEFAULT, style);
         return view;
-    }
-
-    private Button button(String value, int color) {
-        Button button = new Button(this);
-        button.setText(value);
-        button.setTextSize(11);
-        button.setTextColor(color);
-        button.setAllCaps(false);
-        button.setMinHeight(0);
-        button.setMinWidth(0);
-        button.setPadding(dp(11), dp(6), dp(11), dp(6));
-        button.setBackground(roundRect(Color.rgb(24, 28, 40), BORDER, 9));
-        return button;
     }
 
     private GradientDrawable roundRect(int fill, int stroke, int radius) {
@@ -475,6 +356,192 @@ public class MainActivity extends Activity {
         scheduler.shutdownNow();
         mainHandler.removeCallbacksAndMessages(null);
         super.onDestroy();
+    }
+
+    private class NetworkPanel extends LinearLayout {
+        private final TextView subtitle;
+        private final TextView downValue;
+        private final TextView upValue;
+        private final DualSparklineView chart;
+
+        NetworkPanel() {
+            super(MainActivity.this);
+            setOrientation(VERTICAL);
+            setPadding(dp(12), dp(10), dp(12), dp(8));
+            setBackground(roundRect(PANEL, BORDER, 14));
+            addView(text("实时网络速度", 12, TEXT, Typeface.BOLD));
+            subtitle = text("等待网络数据", 9, MUTED, Typeface.NORMAL);
+            addView(subtitle);
+
+            LinearLayout values = new LinearLayout(MainActivity.this);
+            values.setOrientation(HORIZONTAL);
+            LinearLayout down = new LinearLayout(MainActivity.this);
+            down.setOrientation(VERTICAL);
+            down.addView(text("↓ 下载", 9, MUTED, Typeface.NORMAL));
+            downValue = text("--", 25, CYAN, Typeface.BOLD);
+            down.addView(downValue);
+            values.addView(down, new LinearLayout.LayoutParams(0, -2, 1));
+            LinearLayout up = new LinearLayout(MainActivity.this);
+            up.setOrientation(VERTICAL);
+            up.addView(text("↑ 上传", 9, MUTED, Typeface.NORMAL));
+            upValue = text("--", 25, VIOLET, Typeface.BOLD);
+            up.addView(upValue);
+            values.addView(up, new LinearLayout.LayoutParams(0, -2, 1));
+            addView(values);
+
+            chart = new DualSparklineView();
+            addView(chart, new LinearLayout.LayoutParams(-1, 0, 1));
+        }
+
+        void update(String adapter, double down, double up) {
+            subtitle.setText(adapter);
+            downValue.setText(formatRate(down));
+            upValue.setText(formatRate(up));
+            chart.push((float) down, (float) up);
+        }
+    }
+
+    private class DiskPanel extends LinearLayout {
+        private final LinearLayout[] rows = new LinearLayout[3];
+        private final TextView[] names = new TextView[3];
+        private final TextView[] freeValues = new TextView[3];
+        private final ProgressBar[] bars = new ProgressBar[3];
+
+        DiskPanel() {
+            super(MainActivity.this);
+            setOrientation(VERTICAL);
+            setPadding(dp(12), dp(10), dp(12), dp(8));
+            setBackground(roundRect(PANEL, BORDER, 14));
+            addView(text("磁盘空间", 12, TEXT, Typeface.BOLD));
+            addView(text("本地固定磁盘", 9, MUTED, Typeface.NORMAL));
+            for (int i = 0; i < rows.length; i++) {
+                LinearLayout row = new LinearLayout(MainActivity.this);
+                row.setOrientation(VERTICAL);
+                row.setPadding(0, dp(4), 0, 0);
+                LinearLayout labels = new LinearLayout(MainActivity.this);
+                labels.setOrientation(HORIZONTAL);
+                names[i] = text("--", 9, TEXT, Typeface.BOLD);
+                freeValues[i] = text("--", 9, MUTED, Typeface.NORMAL);
+                labels.addView(names[i], new LinearLayout.LayoutParams(0, -2, 1));
+                labels.addView(freeValues[i]);
+                row.addView(labels);
+                ProgressBar bar = new ProgressBar(MainActivity.this, null, android.R.attr.progressBarStyleHorizontal);
+                bar.setMax(100);
+                bar.setProgressTintList(ColorStateList.valueOf(i == 0 ? CYAN : i == 1 ? VIOLET : LIME));
+                bar.setProgressBackgroundTintList(ColorStateList.valueOf(Color.rgb(38, 43, 56)));
+                row.addView(bar, new LinearLayout.LayoutParams(-1, dp(5)));
+                rows[i] = row;
+                bars[i] = bar;
+                addView(row, new LinearLayout.LayoutParams(-1, 0, 1));
+            }
+        }
+
+        void update(JSONArray disks) {
+            for (int i = 0; i < rows.length; i++) {
+                JSONObject disk = i < disks.length() ? disks.optJSONObject(i) : null;
+                rows[i].setVisibility(disk == null ? GONE : VISIBLE);
+                if (disk == null) continue;
+                String label = disk.optString("name", "磁盘");
+                String volume = disk.optString("label", "");
+                names[i].setText(volume.isEmpty() ? label : label + " · " + volume);
+                freeValues[i].setText(formatGb(disk.optDouble("free")) + " 可用");
+                bars[i].setProgress((int) Math.round(disk.optDouble("usedPercent")));
+            }
+        }
+    }
+
+    private class SystemInfoPanel extends LinearLayout {
+        private final TextView platform;
+        private final TextView threads;
+        private final TextView address;
+
+        SystemInfoPanel() {
+            super(MainActivity.this);
+            setOrientation(VERTICAL);
+            setPadding(dp(12), dp(10), dp(12), dp(10));
+            setBackground(roundRect(PANEL, BORDER, 14));
+            addView(text("系统信息", 12, TEXT, Typeface.BOLD));
+            addView(text("监控服务状态", 9, MUTED, Typeface.NORMAL));
+            LinearLayout row = new LinearLayout(MainActivity.this);
+            row.setOrientation(HORIZONTAL);
+            TextView[] values = new TextView[3];
+            row.addView(infoCell("操作系统", values, 0), new LinearLayout.LayoutParams(0, -1, 1));
+            row.addView(infoCell("CPU 线程", values, 1), new LinearLayout.LayoutParams(0, -1, 1));
+            row.addView(infoCell("本机地址", values, 2), new LinearLayout.LayoutParams(0, -1, 1));
+            platform = values[0];
+            threads = values[1];
+            address = values[2];
+            LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(-1, 0, 1);
+            rowParams.topMargin = dp(8);
+            addView(row, rowParams);
+        }
+
+        private View infoCell(String label, TextView[] values, int index) {
+            LinearLayout cell = new LinearLayout(MainActivity.this);
+            cell.setOrientation(VERTICAL);
+            cell.setPadding(dp(8), dp(8), dp(8), dp(6));
+            cell.setBackground(roundRect(Color.rgb(26, 30, 43), Color.rgb(26, 30, 43), 10));
+            cell.addView(text(label, 8, MUTED, Typeface.NORMAL));
+            values[index] = text("--", 13, TEXT, Typeface.BOLD);
+            values[index].setSingleLine(true);
+            cell.addView(values[index]);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -1);
+            params.setMargins(dp(3), 0, dp(3), 0);
+            cell.setLayoutParams(params);
+            return cell;
+        }
+
+        void update(String os, int coreCount, String ip) {
+            platform.setText(os);
+            threads.setText(String.valueOf(coreCount));
+            address.setText(ip);
+        }
+    }
+
+    private class DualSparklineView extends View {
+        private final Paint downPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint upPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final List<Float> downValues = new ArrayList<>();
+        private final List<Float> upValues = new ArrayList<>();
+
+        DualSparklineView() {
+            super(MainActivity.this);
+            downPaint.setColor(CYAN);
+            downPaint.setStyle(Paint.Style.STROKE);
+            downPaint.setStrokeWidth(dp(1.5f));
+            upPaint.setColor(VIOLET);
+            upPaint.setStyle(Paint.Style.STROKE);
+            upPaint.setStrokeWidth(dp(1.5f));
+        }
+
+        void push(float down, float up) {
+            downValues.add(Math.max(0, down));
+            upValues.add(Math.max(0, up));
+            if (downValues.size() > 50) downValues.remove(0);
+            if (upValues.size() > 50) upValues.remove(0);
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            if (downValues.size() < 2) return;
+            float max = 1f;
+            for (float value : downValues) max = Math.max(max, value);
+            for (float value : upValues) max = Math.max(max, value);
+            canvas.drawPath(networkPath(downValues, max), downPaint);
+            canvas.drawPath(networkPath(upValues, max), upPaint);
+        }
+
+        private Path networkPath(List<Float> values, float max) {
+            Path path = new Path();
+            for (int i = 0; i < values.size(); i++) {
+                float x = i * getWidth() / (values.size() - 1f);
+                float y = getHeight() - (values.get(i) / max) * Math.max(1, getHeight() - dp(2));
+                if (i == 0) path.moveTo(x, y); else path.lineTo(x, y);
+            }
+            return path;
+        }
     }
 
     private class MetricCard extends LinearLayout {
