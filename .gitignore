@@ -8,3 +8,8 @@ android-app/build/*
 *.keystore
 spacedesk-viewer-*.apk
 .codex-schema/
+.dotnet-sdk/
+.packages/
+windows-media-bridge/bin/
+windows-media-bridge/obj/
+windows-media-bridge/build/
