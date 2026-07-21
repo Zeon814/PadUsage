@@ -1,6 +1,6 @@
 {
   "name": "padusage-dashboard",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "private": true,
   "license": "MIT",
   "description": "Native Android USB hardware monitor and Codex controller for Windows PCs",

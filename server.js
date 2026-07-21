@@ -4,10 +4,12 @@ const path = require("node:path");
 const os = require("node:os");
 const { execFile } = require("node:child_process");
 const { CodexBridge } = require("./codex-bridge");
+const { MediaBridge } = require("./media-bridge");
 
 const PORT = Number(process.env.PADUSAGE_PORT || 8787);
 const HOST = process.env.PADUSAGE_HOST || "127.0.0.1";
 const codexBridge = new CodexBridge({ cwd: __dirname });
+const mediaBridge = new MediaBridge();
 
 const state = {
   gpu: null,
@@ -24,7 +26,6 @@ const state = {
   appleMusicArtwork: null,
   appleMusicArtworkType: "image/jpeg",
   appleMusicArtworkVersion: 0,
-  appleMusicPrimaryRetryAt: 0,
   appleMusicLyrics: { status: "idle", synced: false, source: "LRCLIB", lines: [] },
   codex: {
     status: "未检测到",
@@ -183,40 +184,19 @@ async function updateAppleMusic(action = "status") {
   if (state.appleMusicUpdating && action === "status") return state.appleMusic;
   state.appleMusicUpdating = true;
   try {
-    let music = null;
-    const now = Date.now();
-    const shouldTryPrimary = now >= state.appleMusicPrimaryRetryAt;
-    if (shouldTryPrimary) {
-      const output = await run("powershell.exe", [
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy", "Bypass",
-        "-File", path.join(__dirname, "apple-music.ps1"),
-        action,
-      ], 8000);
-      music = JSON.parse(output || "{}");
-      if (!music.available) state.appleMusicPrimaryRetryAt = now + 60_000;
-      else state.appleMusicPrimaryRetryAt = 0;
-    }
-    if (!music?.available) {
-      const output = await run("powershell.exe", [
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy", "Bypass",
-        "-File", path.join(__dirname, "apple-music-uia.ps1"),
-        action,
-      ], 12_000);
-      music = JSON.parse(output || "{}");
-    }
+    const music = await mediaBridge.request(action, action === "status" ? 8000 : 12000);
     const previousMusic = state.appleMusic;
     if (
-      music.available && music.transport === "UIAutomation" &&
-      previousMusic.available && previousMusic.title === music.title &&
-      previousMusic.playbackStatus === "Playing" && music.playbackStatus === "Playing"
+      music.available && music.playbackStatus === "Playing" &&
+      previousMusic.available && previousMusic.playbackStatus === "Playing" &&
+      previousMusic.title === music.title &&
+      Math.abs(Number(previousMusic.durationMs || 0) - Number(music.durationMs || 0)) <= 2000
     ) {
-      const previousAnchor = Number(previousMusic.observedAtMs || previousMusic.sampledAt || now);
-      const expectedPosition = Number(previousMusic.positionMs || 0) + Math.max(0, Number(music.observedAtMs || now) - previousAnchor);
-      if (Math.abs(expectedPosition - Number(music.positionMs || 0)) <= 1500) {
+      const previousAnchor = Number(previousMusic.observedAtMs || previousMusic.sampledAt || Date.now());
+      const currentAnchor = Number(music.observedAtMs || Date.now());
+      const expectedPosition = Number(previousMusic.positionMs || 0) + Math.max(0, currentAnchor - previousAnchor);
+      const reportedPosition = Number(music.positionMs || 0);
+      if (Math.abs(expectedPosition - reportedPosition) <= 4000) {
         music.positionMs = Math.min(Number(music.durationMs || Infinity), expectedPosition);
         music.positionSeconds = Math.floor(music.positionMs / 1000);
       }
@@ -229,7 +209,7 @@ async function updateAppleMusic(action = "status") {
     const key = music.available ? [music.title, music.artist, music.durationSeconds].join("\u0000") : "";
     if (key !== state.appleMusicKey) {
       state.appleMusicKey = key;
-      if (music.transport !== "UIAutomation") state.appleMusicArtwork = null;
+      state.appleMusicArtwork = null;
       state.appleMusicArtworkVersion += 1;
       state.appleMusicLyrics = key
         ? { status: "loading", synced: false, source: "LRCLIB", lines: [] }
@@ -299,7 +279,11 @@ async function fetchLyrics(music) {
         candidateArtist.includes(normalizedArtist) || normalizedArtist.includes(candidateArtist);
       return titleMatches && artistMatches && (!duration || durationDifference <= 4);
     });
-    reliable.sort((a, b) => Math.abs(Number(a.duration || 0) - duration) - Math.abs(Number(b.duration || 0) - duration));
+    reliable.sort((a, b) => {
+      const syncDifference = Number(Boolean(b.syncedLyrics)) - Number(Boolean(a.syncedLyrics));
+      if (syncDifference) return syncDifference;
+      return Math.abs(Number(a.duration || 0) - duration) - Math.abs(Number(b.duration || 0) - duration);
+    });
     const match = reliable[0];
     if (!match) return { status: "not_found", synced: false, source: "LRCLIB", lines: [] };
     const synced = parseSyncedLyrics(match.syncedLyrics);
@@ -312,68 +296,16 @@ async function fetchLyrics(music) {
   }
 }
 
-function normalizedMusicText(value) {
-  return String(value || "")
-    .normalize("NFKC")
-    .toLocaleLowerCase()
-    .replace(/[\s\p{P}\p{S}]+/gu, "");
-}
-
-async function fetchAppleCatalogArtwork(music) {
-  const title = String(music.title || "").trim();
-  const artist = String(music.artist || "").split(/\s+[—–]\s+/)[0].trim();
-  if (!title) return null;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 9000);
-  try {
-    const query = new URLSearchParams({ term: `${title} ${artist}`.trim(), entity: "song", limit: "20" });
-    const response = await fetch(`https://itunes.apple.com/search?${query}`, { signal: controller.signal });
-    if (!response.ok) return null;
-    const payload = await response.json();
-    const titleKey = normalizedMusicText(title);
-    const artistKey = normalizedMusicText(artist);
-    const durationMs = Number(music.durationMs || 0);
-    const matches = (payload.results || []).filter((item) => {
-      const itemTitle = normalizedMusicText(item.trackName);
-      const itemArtist = normalizedMusicText(item.artistName);
-      const durationDifference = Math.abs(Number(item.trackTimeMillis || 0) - durationMs);
-      return itemTitle === titleKey &&
-        (itemArtist === artistKey || itemArtist.includes(artistKey) || artistKey.includes(itemArtist)) &&
-        (!durationMs || durationDifference <= 4000);
-    });
-    matches.sort((a, b) =>
-      Math.abs(Number(a.trackTimeMillis || 0) - durationMs) - Math.abs(Number(b.trackTimeMillis || 0) - durationMs));
-    const url = String(matches[0]?.artworkUrl100 || "").replace(/\/100x100bb\./, "/600x600bb.");
-    if (!url) return null;
-    const artworkResponse = await fetch(url, { signal: controller.signal });
-    if (!artworkResponse.ok || !String(artworkResponse.headers.get("content-type") || "").startsWith("image/")) return null;
-    const data = Buffer.from(await artworkResponse.arrayBuffer());
-    if (!data.length || data.length > 5 * 1024 * 1024) return null;
-    return { data, contentType: artworkResponse.headers.get("content-type") || "image/jpeg" };
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 async function refreshAppleMusicAssets(music, key) {
-  const artworkScript = music.transport === "UIAutomation" ? "apple-music-uia.ps1" : "apple-music.ps1";
-  const artwork = run("powershell.exe", [
-    "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-    "-File", path.join(__dirname, artworkScript), "artwork",
-  ], 8_000).then((output) => JSON.parse(output || "{}")).catch(() => null);
+  const artwork = mediaBridge.request("artwork", 12_000).catch(() => null);
   const lyrics = fetchLyrics(music).catch((error) => ({
     status: "error", synced: false, source: "LRCLIB", lines: [], error: error.message,
   }));
   const [directArtwork, lyricsResult] = await Promise.all([artwork, lyrics]);
-  const catalogArtwork = directArtwork?.artworkBase64 ? null : await fetchAppleCatalogArtwork(music);
   if (state.appleMusicKey !== key) return;
-  if (directArtwork?.artworkBase64 || catalogArtwork?.data) {
-    state.appleMusicArtwork = directArtwork?.artworkBase64
-      ? Buffer.from(directArtwork.artworkBase64, "base64")
-      : catalogArtwork.data;
-    state.appleMusicArtworkType = directArtwork?.artworkContentType || catalogArtwork.contentType || "image/jpeg";
+  if (directArtwork?.artworkBase64) {
+    state.appleMusicArtwork = Buffer.from(directArtwork.artworkBase64, "base64");
+    state.appleMusicArtworkType = directArtwork.artworkContentType || "image/jpeg";
     state.appleMusicArtworkVersion += 1;
   }
   state.appleMusicLyrics = lyricsResult;
@@ -618,6 +550,7 @@ updateDisks();
 updateAppleMusic();
 updateCodex();
 codexBridge.start();
+mediaBridge.start();
 setInterval(updateCpu, 1000).unref();
 setInterval(updateGpu, 2000).unref();
 setInterval(updateNetwork, 1500).unref();
@@ -632,5 +565,6 @@ server.listen(PORT, HOST, () => {
 
 process.on("SIGINT", () => {
   codexBridge.stop();
+  mediaBridge.stop();
   server.close(() => process.exit(0));
 });

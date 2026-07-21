@@ -1,6 +1,7 @@
 package com.padusage.monitor;
 
 import android.app.Activity;
+import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -82,7 +83,7 @@ public class AppleMusicActivity extends Activity {
     private String currentTrackKey = "";
     private String lyricBaseStatus = "歌词 · LRCLIB";
     private long lyricOffsetMs;
-    private long playbackOffsetMs = 1000;
+    private long playbackOffsetMs;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -90,8 +91,16 @@ public class AppleMusicActivity extends Activity {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
-        playbackOffsetMs = getSharedPreferences("apple_music", MODE_PRIVATE)
-            .getLong("playback_offset_ms", 1000);
+        SharedPreferences preferences = getSharedPreferences("apple_music", MODE_PRIVATE);
+        if (!preferences.getBoolean("gsm_tc_zero_offset_migrated", false)) {
+            playbackOffsetMs = 0;
+            preferences.edit()
+                .putLong("playback_offset_ms", 0)
+                .putBoolean("gsm_tc_zero_offset_migrated", true)
+                .apply();
+        } else {
+            playbackOffsetMs = preferences.getLong("playback_offset_ms", 0);
+        }
         setContentView(buildUi());
         getWindow().getDecorView().post(this::enterImmersiveMode);
         executor.scheduleAtFixedRate(this::pollState, 0, 1200, TimeUnit.MILLISECONDS);
@@ -159,7 +168,7 @@ public class AppleMusicActivity extends Activity {
         LinearLayout syncControls = new LinearLayout(this);
         syncControls.setOrientation(LinearLayout.HORIZONTAL);
         syncControls.setGravity(Gravity.CENTER_VERTICAL);
-        playbackOffsetValue = text("播放同步 +1.0s", 9, MUTED, Typeface.NORMAL);
+        playbackOffsetValue = text("播放同步 +0.0s", 9, MUTED, Typeface.NORMAL);
         syncControls.addView(playbackOffsetValue, new LinearLayout.LayoutParams(0, -2, 1));
         syncControls.addView(playbackOffsetButton("−0.1s", -100));
         syncControls.addView(playbackOffsetButton("默认", Long.MIN_VALUE));
@@ -280,7 +289,7 @@ public class AppleMusicActivity extends Activity {
         params.setMargins(dp(3), 0, 0, 0);
         button.setLayoutParams(params);
         button.setOnClickListener(v -> {
-            playbackOffsetMs = delta == Long.MIN_VALUE ? 1000 : Math.max(-3000, Math.min(3000, playbackOffsetMs + delta));
+            playbackOffsetMs = delta == Long.MIN_VALUE ? 0 : Math.max(-3000, Math.min(3000, playbackOffsetMs + delta));
             getSharedPreferences("apple_music", MODE_PRIVATE).edit()
                 .putLong("playback_offset_ms", playbackOffsetMs).apply();
             updatePlaybackOffsetLabel();

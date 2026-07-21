@@ -24,6 +24,11 @@ if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
     throw 'Node.js was not found. Install Node.js 18 or newer.'
 }
 
+$mediaBridge = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\PadUsageMediaBridge.exe'
+if (-not (Test-Path -LiteralPath $mediaBridge)) {
+    & (Join-Path $projectRoot 'install-media-bridge.ps1')
+}
+
 try {
     Invoke-RestMethod -Uri 'http://127.0.0.1:8787/api/metrics' -TimeoutSec 1 | Out-Null
 } catch {
