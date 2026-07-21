@@ -150,6 +150,20 @@ public class MainActivity extends Activity {
         identity.addView(hostTitle);
         row.addView(identity, new LinearLayout.LayoutParams(0, -2, 1));
 
+        Button musicButton = new Button(this);
+        musicButton.setText("Apple Music");
+        musicButton.setTextSize(11);
+        musicButton.setTextColor(Color.rgb(255, 111, 132));
+        musicButton.setAllCaps(false);
+        musicButton.setMinHeight(0);
+        musicButton.setMinWidth(0);
+        musicButton.setPadding(dp(12), dp(7), dp(12), dp(7));
+        musicButton.setBackground(roundRect(Color.rgb(18, 23, 33), BORDER, 11));
+        musicButton.setOnClickListener(v -> startActivity(new Intent(this, AppleMusicActivity.class)));
+        LinearLayout.LayoutParams musicParams = new LinearLayout.LayoutParams(-2, -2);
+        musicParams.setMargins(0, 0, dp(8), 0);
+        row.addView(musicButton, musicParams);
+
         Button codexButton = new Button(this);
         codexButton.setText("Codex 控制台");
         codexButton.setTextSize(11);
@@ -291,7 +305,6 @@ public class MainActivity extends Activity {
         try { return new JSONObject(read(connection)); }
         finally { connection.disconnect(); }
     }
-
     private String read(HttpURLConnection connection) throws Exception {
         InputStream stream = connection.getResponseCode() >= 400 ? connection.getErrorStream() : connection.getInputStream();
         if (stream == null) return "{}";

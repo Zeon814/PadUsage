@@ -17,6 +17,15 @@ const state = {
   networkTimestamp: 0,
   cpuPrevious: null,
   cpuPercent: 0,
+  appleMusic: { available: false, source: "Apple Music", playbackStatus: "Closed" },
+  appleMusicUpdating: false,
+  appleMusicFailures: 0,
+  appleMusicKey: "",
+  appleMusicArtwork: null,
+  appleMusicArtworkType: "image/jpeg",
+  appleMusicArtworkVersion: 0,
+  appleMusicPrimaryRetryAt: 0,
+  appleMusicLyrics: { status: "idle", synced: false, source: "LRCLIB", lines: [] },
   codex: {
     status: "未检测到",
     weeklyRemaining: null,
@@ -170,6 +179,227 @@ async function updateDisks() {
   }
 }
 
+async function updateAppleMusic(action = "status") {
+  if (state.appleMusicUpdating && action === "status") return state.appleMusic;
+  state.appleMusicUpdating = true;
+  try {
+    let music = null;
+    const now = Date.now();
+    const shouldTryPrimary = now >= state.appleMusicPrimaryRetryAt;
+    if (shouldTryPrimary) {
+      const output = await run("powershell.exe", [
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy", "Bypass",
+        "-File", path.join(__dirname, "apple-music.ps1"),
+        action,
+      ], 8000);
+      music = JSON.parse(output || "{}");
+      if (!music.available) state.appleMusicPrimaryRetryAt = now + 60_000;
+      else state.appleMusicPrimaryRetryAt = 0;
+    }
+    if (!music?.available) {
+      const output = await run("powershell.exe", [
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy", "Bypass",
+        "-File", path.join(__dirname, "apple-music-uia.ps1"),
+        action,
+      ], 12_000);
+      music = JSON.parse(output || "{}");
+    }
+    const previousMusic = state.appleMusic;
+    if (
+      music.available && music.transport === "UIAutomation" &&
+      previousMusic.available && previousMusic.title === music.title &&
+      previousMusic.playbackStatus === "Playing" && music.playbackStatus === "Playing"
+    ) {
+      const previousAnchor = Number(previousMusic.observedAtMs || previousMusic.sampledAt || now);
+      const expectedPosition = Number(previousMusic.positionMs || 0) + Math.max(0, Number(music.observedAtMs || now) - previousAnchor);
+      if (Math.abs(expectedPosition - Number(music.positionMs || 0)) <= 1500) {
+        music.positionMs = Math.min(Number(music.durationMs || Infinity), expectedPosition);
+        music.positionSeconds = Math.floor(music.positionMs / 1000);
+      }
+    }
+    music.sampledAt = Date.now();
+    delete music.artworkBase64;
+    delete music.artworkContentType;
+    state.appleMusic = music;
+    state.appleMusicFailures = 0;
+    const key = music.available ? [music.title, music.artist, music.durationSeconds].join("\u0000") : "";
+    if (key !== state.appleMusicKey) {
+      state.appleMusicKey = key;
+      if (music.transport !== "UIAutomation") state.appleMusicArtwork = null;
+      state.appleMusicArtworkVersion += 1;
+      state.appleMusicLyrics = key
+        ? { status: "loading", synced: false, source: "LRCLIB", lines: [] }
+        : { status: "idle", synced: false, source: "LRCLIB", lines: [] };
+      if (key) refreshAppleMusicAssets({ ...music }, key);
+    }
+  } catch (error) {
+    state.appleMusicFailures += 1;
+    if (!state.appleMusic.available || state.appleMusicFailures >= 3) {
+      state.appleMusic = {
+        available: false,
+        source: "Apple Music",
+        playbackStatus: "Unavailable",
+        error: error.message,
+      };
+    } else {
+      state.appleMusic = { ...state.appleMusic, transientError: error.message };
+    }
+  } finally {
+    state.appleMusicUpdating = false;
+  }
+  return state.appleMusic;
+}
+
+function parseSyncedLyrics(value) {
+  const lines = [];
+  for (const raw of String(value || "").split(/\r?\n/)) {
+    const match = raw.match(/^\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]\s*(.*)$/);
+    if (!match) continue;
+    const fraction = Number((match[3] || "0").padEnd(3, "0").slice(0, 3));
+    lines.push({ timeMs: (Number(match[1]) * 60 + Number(match[2])) * 1000 + fraction, text: match[4] || "♪" });
+  }
+  return lines.sort((a, b) => a.timeMs - b.timeMs);
+}
+
+async function fetchLyrics(music) {
+  const title = String(music.title || "").trim();
+  const artist = String(music.artist || "").split(/\s+[—–]\s+/)[0].trim();
+  if (!title) return { status: "not_found", synced: false, source: "LRCLIB", lines: [] };
+  const query = new URLSearchParams({ track_name: title });
+  if (artist) query.set("artist_name", artist);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 9000);
+  try {
+    const response = await fetch(`https://lrclib.net/api/search?${query}`, {
+      headers: { "User-Agent": "PadUsage/1.3.0 (https://github.com/Zeon814/PadUsage)" },
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new Error(`LRCLIB HTTP ${response.status}`);
+    const candidates = await response.json();
+    if (!Array.isArray(candidates) || !candidates.length) {
+      return { status: "not_found", synced: false, source: "LRCLIB", lines: [] };
+    }
+    const normalize = (value) => String(value || "")
+      .normalize("NFKC")
+      .toLocaleLowerCase()
+      .replace(/[\s\p{P}\p{S}]+/gu, "");
+    const normalizedTitle = normalize(title);
+    const normalizedArtist = normalize(artist);
+    const duration = Number(music.durationSeconds || 0);
+    const reliable = candidates.filter((candidate) => {
+      const candidateTitle = normalize(candidate.trackName);
+      const candidateArtist = normalize(candidate.artistName);
+      const durationDifference = Math.abs(Number(candidate.duration || 0) - duration);
+      const titleMatches = candidateTitle === normalizedTitle;
+      const artistMatches = candidateArtist === normalizedArtist ||
+        candidateArtist.includes(normalizedArtist) || normalizedArtist.includes(candidateArtist);
+      return titleMatches && artistMatches && (!duration || durationDifference <= 4);
+    });
+    reliable.sort((a, b) => Math.abs(Number(a.duration || 0) - duration) - Math.abs(Number(b.duration || 0) - duration));
+    const match = reliable[0];
+    if (!match) return { status: "not_found", synced: false, source: "LRCLIB", lines: [] };
+    const synced = parseSyncedLyrics(match.syncedLyrics);
+    const matchInfo = { trackName: match.trackName, artistName: match.artistName, duration: match.duration };
+    if (synced.length) return { status: "found", synced: true, source: "LRCLIB", match: matchInfo, lines: synced };
+    const plain = String(match.plainLyrics || "").split(/\r?\n/).filter(Boolean).map((text) => ({ timeMs: -1, text }));
+    return { status: plain.length ? "found" : "not_found", synced: false, source: "LRCLIB", match: matchInfo, lines: plain };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function normalizedMusicText(value) {
+  return String(value || "")
+    .normalize("NFKC")
+    .toLocaleLowerCase()
+    .replace(/[\s\p{P}\p{S}]+/gu, "");
+}
+
+async function fetchAppleCatalogArtwork(music) {
+  const title = String(music.title || "").trim();
+  const artist = String(music.artist || "").split(/\s+[—–]\s+/)[0].trim();
+  if (!title) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 9000);
+  try {
+    const query = new URLSearchParams({ term: `${title} ${artist}`.trim(), entity: "song", limit: "20" });
+    const response = await fetch(`https://itunes.apple.com/search?${query}`, { signal: controller.signal });
+    if (!response.ok) return null;
+    const payload = await response.json();
+    const titleKey = normalizedMusicText(title);
+    const artistKey = normalizedMusicText(artist);
+    const durationMs = Number(music.durationMs || 0);
+    const matches = (payload.results || []).filter((item) => {
+      const itemTitle = normalizedMusicText(item.trackName);
+      const itemArtist = normalizedMusicText(item.artistName);
+      const durationDifference = Math.abs(Number(item.trackTimeMillis || 0) - durationMs);
+      return itemTitle === titleKey &&
+        (itemArtist === artistKey || itemArtist.includes(artistKey) || artistKey.includes(itemArtist)) &&
+        (!durationMs || durationDifference <= 4000);
+    });
+    matches.sort((a, b) =>
+      Math.abs(Number(a.trackTimeMillis || 0) - durationMs) - Math.abs(Number(b.trackTimeMillis || 0) - durationMs));
+    const url = String(matches[0]?.artworkUrl100 || "").replace(/\/100x100bb\./, "/600x600bb.");
+    if (!url) return null;
+    const artworkResponse = await fetch(url, { signal: controller.signal });
+    if (!artworkResponse.ok || !String(artworkResponse.headers.get("content-type") || "").startsWith("image/")) return null;
+    const data = Buffer.from(await artworkResponse.arrayBuffer());
+    if (!data.length || data.length > 5 * 1024 * 1024) return null;
+    return { data, contentType: artworkResponse.headers.get("content-type") || "image/jpeg" };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function refreshAppleMusicAssets(music, key) {
+  const artworkScript = music.transport === "UIAutomation" ? "apple-music-uia.ps1" : "apple-music.ps1";
+  const artwork = run("powershell.exe", [
+    "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+    "-File", path.join(__dirname, artworkScript), "artwork",
+  ], 8_000).then((output) => JSON.parse(output || "{}")).catch(() => null);
+  const lyrics = fetchLyrics(music).catch((error) => ({
+    status: "error", synced: false, source: "LRCLIB", lines: [], error: error.message,
+  }));
+  const [directArtwork, lyricsResult] = await Promise.all([artwork, lyrics]);
+  const catalogArtwork = directArtwork?.artworkBase64 ? null : await fetchAppleCatalogArtwork(music);
+  if (state.appleMusicKey !== key) return;
+  if (directArtwork?.artworkBase64 || catalogArtwork?.data) {
+    state.appleMusicArtwork = directArtwork?.artworkBase64
+      ? Buffer.from(directArtwork.artworkBase64, "base64")
+      : catalogArtwork.data;
+    state.appleMusicArtworkType = directArtwork?.artworkContentType || catalogArtwork.contentType || "image/jpeg";
+    state.appleMusicArtworkVersion += 1;
+  }
+  state.appleMusicLyrics = lyricsResult;
+}
+
+function appleMusicState(includeLyrics = true) {
+  const now = Date.now();
+  const music = { ...state.appleMusic };
+  if (music.available && music.playbackStatus === "Playing" && Number.isFinite(Number(music.positionMs))) {
+    const anchor = Number(music.observedAtMs || music.sampledAt || now);
+    const elapsed = Math.max(0, Math.min(30_000, now - anchor));
+    const duration = Number(music.durationMs || 0);
+    music.positionMs = Math.max(0, Number(music.positionMs) + elapsed);
+    if (duration > 0) music.positionMs = Math.min(duration, music.positionMs);
+    music.positionSeconds = Math.floor(music.positionMs / 1000);
+  }
+  music.sampledAt = now;
+  const result = {
+    ...music,
+    artworkVersion: state.appleMusicArtworkVersion,
+    hasArtwork: Boolean(state.appleMusicArtwork),
+  };
+  if (includeLyrics) result.lyrics = state.appleMusicLyrics;
+  return result;
+}
+
 function readTail(filePath, maximumBytes = 768 * 1024) {
   const descriptor = fs.openSync(filePath, "r");
   try {
@@ -305,6 +535,7 @@ function metrics() {
     gpu: state.gpu,
     network: state.network,
     disks: state.disks,
+    appleMusic: appleMusicState(false),
     codex: state.codex,
     uptimeSeconds: os.uptime(),
     loadAverage: os.loadavg(),
@@ -324,6 +555,38 @@ const server = http.createServer(async (request, response) => {
 
   if (request.url === "/api/codex/control/state" && request.method === "GET") {
     sendJson(response, 200, codexBridge.getState());
+    return;
+  }
+
+  if (request.url === "/api/apple-music/state" && request.method === "GET") {
+    sendJson(response, 200, appleMusicState());
+    return;
+  }
+
+  if (request.url === "/api/apple-music/artwork" && request.method === "GET") {
+    if (!state.appleMusicArtwork) {
+      sendJson(response, 404, { error: "Artwork not available" });
+      return;
+    }
+    response.writeHead(200, {
+      "Content-Type": state.appleMusicArtworkType,
+      "Content-Length": state.appleMusicArtwork.length,
+      "Cache-Control": "no-store",
+    });
+    response.end(state.appleMusicArtwork);
+    return;
+  }
+
+  if (request.url === "/api/apple-music/control" && request.method === "POST") {
+    try {
+      const body = await readJsonBody(request);
+      const action = String(body.action || "");
+      if (!["toggle", "next", "previous"].includes(action)) throw new Error("Unsupported Apple Music action");
+      await updateAppleMusic(action);
+      sendJson(response, 200, appleMusicState());
+    } catch (error) {
+      sendJson(response, 400, { error: error.message || "Apple Music control failed" });
+    }
     return;
   }
 
@@ -352,12 +615,14 @@ updateCpu();
 updateGpu();
 updateNetwork();
 updateDisks();
+updateAppleMusic();
 updateCodex();
 codexBridge.start();
 setInterval(updateCpu, 1000).unref();
 setInterval(updateGpu, 2000).unref();
 setInterval(updateNetwork, 1500).unref();
 setInterval(updateDisks, 15000).unref();
+setInterval(updateAppleMusic, 2500).unref();
 setInterval(updateCodex, 1500).unref();
 
 server.listen(PORT, HOST, () => {
