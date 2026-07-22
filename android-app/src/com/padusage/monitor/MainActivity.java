@@ -150,6 +150,20 @@ public class MainActivity extends Activity {
         identity.addView(hostTitle);
         row.addView(identity, new LinearLayout.LayoutParams(0, -2, 1));
 
+        Button screenButton = new Button(this);
+        screenButton.setText("电脑画面");
+        screenButton.setTextSize(11);
+        screenButton.setTextColor(LIME);
+        screenButton.setAllCaps(false);
+        screenButton.setMinHeight(0);
+        screenButton.setMinWidth(0);
+        screenButton.setPadding(dp(12), dp(7), dp(12), dp(7));
+        screenButton.setBackground(roundRect(Color.rgb(18, 23, 33), BORDER, 11));
+        screenButton.setOnClickListener(v -> startActivity(new Intent(this, ScreenActivity.class)));
+        LinearLayout.LayoutParams screenParams = new LinearLayout.LayoutParams(-2, -2);
+        screenParams.setMargins(0, 0, dp(8), 0);
+        row.addView(screenButton, screenParams);
+
         Button musicButton = new Button(this);
         musicButton.setText("Apple Music");
         musicButton.setTextSize(11);

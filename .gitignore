@@ -13,3 +13,4 @@ spacedesk-viewer-*.apk
 windows-media-bridge/bin/
 windows-media-bridge/obj/
 windows-media-bridge/build/
+logs/

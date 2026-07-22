@@ -11,7 +11,7 @@
   <Identity
     Name="Zeon814.PadUsage.MediaBridge"
     Publisher="CN=PadUsage Development"
-    Version="1.4.2.0"
+    Version="1.5.1.2"
     ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>PadUsage Media Bridge</DisplayName>
