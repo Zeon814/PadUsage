@@ -5,11 +5,112 @@ const os = require("node:os");
 const { execFile } = require("node:child_process");
 const { CodexBridge } = require("./codex-bridge");
 const { MediaBridge } = require("./media-bridge");
+const { ScreenBridge } = require("./screen-bridge");
 
 const PORT = Number(process.env.PADUSAGE_PORT || 8787);
 const HOST = process.env.PADUSAGE_HOST || "127.0.0.1";
 const codexBridge = new CodexBridge({ cwd: __dirname });
 const mediaBridge = new MediaBridge();
+const screenBridge = new ScreenBridge({ fps: 60, width: 2560, quality: 68 });
+const screenClients = new Set();
+const screenPullClients = new Set();
+let screenStopTimer = null;
+
+function scheduleScreenStop() {
+  if (screenClients.size || screenPullClients.size || screenStopTimer) return;
+  screenStopTimer = setTimeout(() => {
+    screenStopTimer = null;
+    if (!screenClients.size && !screenPullClients.size) screenBridge.stop();
+  }, 2000);
+}
+
+screenBridge.on("frame", (frame) => {
+  const header = Buffer.from(
+    `--padusageframe\r\nContent-Type: image/jpeg\r\nContent-Length: ${frame.data.length}\r\n` +
+    `X-Sequence: ${frame.sequence}\r\nX-Captured-At: ${frame.capturedAt}\r\n\r\n`
+  );
+  for (const client of screenClients) {
+    if (client.blocked || client.response.destroyed || client.response.writableEnded) continue;
+    try {
+      client.response.write(header);
+      const ready = client.response.write(frame.data);
+      client.response.write("\r\n");
+      if (!ready) {
+        client.blocked = true;
+        client.response.once("drain", () => { client.blocked = false; });
+      }
+    } catch {
+      client.response.destroy();
+    }
+  }
+});
+
+function addScreenClient(request, response) {
+  clearTimeout(screenStopTimer);
+  screenStopTimer = null;
+  request.socket.setTimeout(0);
+  request.socket.setNoDelay(true);
+  response.writeHead(200, {
+    "Content-Type": "multipart/x-mixed-replace; boundary=padusageframe",
+    "Cache-Control": "no-store, no-cache, must-revalidate",
+    "Connection": "keep-alive",
+    "Access-Control-Allow-Origin": "*",
+  });
+  response.flushHeaders();
+  const client = { response, blocked: false };
+  screenClients.add(client);
+  screenBridge.start();
+  const remove = () => {
+    screenClients.delete(client);
+    scheduleScreenStop();
+  };
+  request.on("close", remove);
+  response.on("close", remove);
+}
+
+function sendLatestScreenFrame(request, response) {
+  clearTimeout(screenStopTimer);
+  screenStopTimer = null;
+  request.socket.setNoDelay(true);
+  const url = new URL(request.url, `http://${request.headers.host || "localhost"}`);
+  const after = Number(url.searchParams.get("after") || 0);
+  const client = { response };
+  screenPullClients.add(client);
+  screenBridge.start();
+
+  let timer = null;
+  const finish = (frame) => {
+    if (!screenPullClients.delete(client)) return;
+    clearTimeout(timer);
+    screenBridge.off("frame", onFrame);
+    if (!response.destroyed && !response.writableEnded && frame) {
+      response.writeHead(200, {
+        "Content-Type": "image/jpeg",
+        "Content-Length": frame.data.length,
+        "X-Sequence": frame.sequence,
+        "X-Captured-At": frame.capturedAt,
+        "X-Server-Sent-At": Date.now(),
+        "Cache-Control": "no-store, no-cache, must-revalidate",
+        "Access-Control-Allow-Origin": "*",
+      });
+      response.end(frame.data);
+    }
+    scheduleScreenStop();
+  };
+  const onFrame = (frame) => {
+    if (frame.sequence > after) finish(frame);
+  };
+  screenBridge.on("frame", onFrame);
+  const latest = screenBridge.latestFrame;
+  if (latest && latest.sequence > after) {
+    finish(latest);
+    return;
+  }
+  timer = setTimeout(() => finish(screenBridge.latestFrame), 1000);
+  response.on("close", () => {
+    if (!response.writableEnded) finish(null);
+  });
+}
 
 const state = {
   gpu: null,
@@ -475,6 +576,21 @@ function metrics() {
 }
 
 const server = http.createServer(async (request, response) => {
+  if (request.url.startsWith("/api/screen/frame") && request.method === "GET") {
+    sendLatestScreenFrame(request, response);
+    return;
+  }
+
+  if (request.url === "/api/screen/stream" && request.method === "GET") {
+    addScreenClient(request, response);
+    return;
+  }
+
+  if (request.url === "/api/screen/status" && request.method === "GET") {
+    sendJson(response, 200, screenBridge.status(screenClients.size + screenPullClients.size));
+    return;
+  }
+
   if (request.url === "/api/metrics") {
     response.writeHead(200, {
       "Content-Type": "application/json; charset=utf-8",
@@ -566,5 +682,6 @@ server.listen(PORT, HOST, () => {
 process.on("SIGINT", () => {
   codexBridge.stop();
   mediaBridge.stop();
+  screenBridge.stop();
   server.close(() => process.exit(0));
 });
